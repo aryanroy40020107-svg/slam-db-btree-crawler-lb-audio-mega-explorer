@@ -1,0 +1,159 @@
+name: Build and Deploy SLAM DB BTree Crawler LB Audio Mega Explorer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout script repository
+        uses: actions/checkout@v4
+
+      - name: Sparse-checkout 44 Robotics, DB B+Tree, Crawler, LB & Audio Milestones
+        run: |
+          mkdir -p /tmp/repos
+          GH="github.com"
+          ORB2_REPO="https://${GH}/raulmur/ORB_SLAM2.git"
+          ORB3_REPO="https://${GH}/UZ-SLAMLab/ORB_SLAM3.git"
+          CART_REPO="https://${GH}/cartographer-project/cartographer.git"
+          ROS2_REPO="https://${GH}/ros2/rclcpp.git"
+          SQLI_REPO="https://${GH}/sqlite/sqlite.git"
+          MYSQ_REPO="https://${GH}/mysql/mysql-server.git"
+          ROCK_REPO="https://${GH}/facebook/rocksdb.git"
+          PG_REPO="https://${GH}/postgres/postgres.git"
+          LMDB_REPO="https://${GH}/LMDB/lmdb.git"
+          SCRP_REPO="https://${GH}/scrapy/scrapy.git"
+          NTCH_REPO="https://${GH}/apache/nutch.git"
+          HAPR_REPO="https://${GH}/haproxy/haproxy.git"
+          ENVY_REPO="https://${GH}/envoyproxy/envoy.git"
+          NGNX_REPO="https://${GH}/nginx/nginx.git"
+          WHSP_REPO="https://${GH}/openai/whisper.git"
+          PIPR_REPO="https://${GH}/rhasspy/piper.git"
+          COQU_REPO="https://${GH}/coqui-ai/TTS.git"
+          KALD_REPO="https://${GH}/kaldi-asr/kaldi.git"
+
+          pick_tag_fallback() {
+            local REPO="$1" PAT1="$2" PAT2="${3:-}"
+            local ALL_TAGS
+            ALL_TAGS=$(git ls-remote --tags --refs "$REPO" | awk -F/ '{print $3}' | grep -vE 'rc|alpha|beta|dev|\^' | sort -V)
+            local T
+            T=$(echo "$ALL_TAGS" | grep -E "$PAT1" | head -n 1)
+            if [ -z "$T" ] && [ -n "$PAT2" ]; then
+              T=$(echo "$ALL_TAGS" | grep -E "$PAT2" | head -n 1)
+            fi
+            if [ -z "$T" ]; then
+              T=$(echo "$ALL_TAGS" | tail -n 1)
+            fi
+            echo "$T"
+          }
+
+          clone_sparse() {
+            local REPO="$1" TAG="$2" DEST="$3"; shift 3
+            if [ -n "$TAG" ]; then
+              git clone --depth 1 --filter=blob:none --sparse --branch "$TAG" "$REPO" "/tmp/repos/$DEST" || \
+              git clone --depth 1 --filter=blob:none --sparse "$REPO" "/tmp/repos/$DEST"
+            else
+              git clone --depth 1 --filter=blob:none --sparse "$REPO" "/tmp/repos/$DEST"
+            fi
+            git -C "/tmp/repos/$DEST" sparse-checkout set --no-cone "$@"
+          }
+          # 1. Robotics & SLAM: ORB-SLAM2/3, Cartographer & ROS 2 rclcpp (6 milestones)
+          clone_sparse "$ORB2_REPO" "" "orbslam2-2017" src include
+          clone_sparse "$ORB3_REPO" "" "orbslam3-2021" src include
+
+          T_CART=$(pick_tag_fallback "$CART_REPO" '^1\.0' '^v?1\.')
+          clone_sparse "$CART_REPO" "$T_CART" "cartographer-1.0" cartographer/mapping
+          clone_sparse "$CART_REPO" "" "cartographer-latest" cartographer/mapping
+
+          T_ROS=$(pick_tag_fallback "$ROS2_REPO" '^0\.9\.' '^1\.')
+          clone_sparse "$ROS2_REPO" "$T_ROS" "ros2-foxy" rclcpp/src rclcpp/include
+          clone_sparse "$ROS2_REPO" "" "ros2-latest" rclcpp/src rclcpp/include
+
+          # 2. Database Storage Engines, SQL Compilers & B/B+Trees (12 milestones)
+          T_SQ1=$(pick_tag_fallback "$SQLI_REPO" '^version-3\.8\.' '^version-3\.1')
+          clone_sparse "$SQLI_REPO" "$T_SQ1" "sqlite-3.8" src
+          T_SQ2=$(pick_tag_fallback "$SQLI_REPO" '^version-3\.35\.' '^version-3\.3')
+          clone_sparse "$SQLI_REPO" "$T_SQ2" "sqlite-3.35" src
+          clone_sparse "$SQLI_REPO" "" "sqlite-latest" src
+
+          T_MY5=$(pick_tag_fallback "$MYSQ_REPO" '^mysql-5\.7\.' '^mysql-5\.')
+          clone_sparse "$MYSQ_REPO" "$T_MY5" "mysql-5.7" storage/innobase/btr storage/innobase/buf sql/sql_optimizer.cc
+          T_MY8=$(pick_tag_fallback "$MYSQ_REPO" '^mysql-8\.0\.' '^mysql-8\.')
+          clone_sparse "$MYSQ_REPO" "$T_MY8" "mysql-8.0" storage/innobase/btr sql/iterators sql/sql_optimizer.cc
+          clone_sparse "$MYSQ_REPO" "" "mysql-latest" storage/innobase/btr sql/iterators sql/join_optimizer
+
+          T_RK5=$(pick_tag_fallback "$ROCK_REPO" '^v5\.' '^5\.')
+          clone_sparse "$ROCK_REPO" "$T_RK5" "rocksdb-5.0" db/db_impl db/compaction table/block_based
+          T_RK7=$(pick_tag_fallback "$ROCK_REPO" '^v7\.' '^7\.')
+          clone_sparse "$ROCK_REPO" "$T_RK7" "rocksdb-7.0" db/db_impl db/compaction table/block_based
+          clone_sparse "$ROCK_REPO" "" "rocksdb-latest" db/db_impl db/compaction table/block_based
+
+          T_PG12=$(pick_tag_fallback "$PG_REPO" '^REL_12_' '^REL_13_')
+          clone_sparse "$PG_REPO" "$T_PG12" "postgres-12" src/backend/access/nbtree src/backend/optimizer/plan src/backend/executor
+          clone_sparse "$PG_REPO" "" "postgres-latest" src/backend/access/nbtree src/backend/optimizer/plan src/backend/executor
+
+          clone_sparse "$LMDB_REPO" "" "lmdb-latest" libraries/liblmdb
+          # 3. Open-Source Web Crawlers: Scrapy & Apache Nutch (6 milestones)
+          T_SC1=$(pick_tag_fallback "$SCRP_REPO" '^1\.0\.' '^1\.')
+          clone_sparse "$SCRP_REPO" "$T_SC1" "scrapy-1.0" scrapy/core scrapy/dupefilters.py
+          T_SC2=$(pick_tag_fallback "$SCRP_REPO" '^2\.5\.' '^2\.')
+          clone_sparse "$SCRP_REPO" "$T_SC2" "scrapy-2.5" scrapy/core scrapy/dupefilters.py
+          clone_sparse "$SCRP_REPO" "" "scrapy-latest" scrapy/core scrapy/dupefilters.py
+
+          T_NT1=$(pick_tag_fallback "$NTCH_REPO" 'release-1\.15' 'release-1\.')
+          clone_sparse "$NTCH_REPO" "$T_NT1" "nutch-1.15" src/java/org/apache/nutch/crawl src/java/org/apache/nutch/fetcher
+          T_NT2=$(pick_tag_fallback "$NTCH_REPO" 'release-1\.19' 'release-1\.')
+          clone_sparse "$NTCH_REPO" "$T_NT2" "nutch-1.19" src/java/org/apache/nutch/crawl src/java/org/apache/nutch/fetcher
+          clone_sparse "$NTCH_REPO" "" "nutch-latest" src/java/org/apache/nutch/crawl src/java/org/apache/nutch/fetcher
+
+          # 4. L4/L7 Load Balancers & Reverse Proxies: HAProxy, Envoy & NGINX (8 milestones)
+          T_HA1=$(pick_tag_fallback "$HAPR_REPO" '^v1\.8\.' '^v1\.')
+          clone_sparse "$HAPR_REPO" "$T_HA1" "haproxy-1.8" src include
+          T_HA2=$(pick_tag_fallback "$HAPR_REPO" '^v2\.4\.' '^v2\.')
+          clone_sparse "$HAPR_REPO" "$T_HA2" "haproxy-2.4" src include
+          clone_sparse "$HAPR_REPO" "" "haproxy-latest" src include
+
+          T_EN1=$(pick_tag_fallback "$ENVY_REPO" '^v1\.18\.' '^v1\.2')
+          clone_sparse "$ENVY_REPO" "$T_EN1" "envoy-v1.18" source/common/upstream source/common/http
+          T_EN2=$(pick_tag_fallback "$ENVY_REPO" '^v1\.28\.' '^v1\.3')
+          clone_sparse "$ENVY_REPO" "$T_EN2" "envoy-v1.28" source/common/upstream source/common/http
+          clone_sparse "$ENVY_REPO" "" "envoy-latest" source/common/upstream source/common/http
+
+          T_NG1=$(pick_tag_fallback "$NGNX_REPO" '^release-1\.18\.' '^release-1\.')
+          clone_sparse "$NGNX_REPO" "$T_NG1" "nginx-1.18" src/http src/event src/core
+          clone_sparse "$NGNX_REPO" "" "nginx-latest" src/http src/event src/core
+
+          # 5. Audio, Speech Recognition & Neural TTS: Whisper, Piper, Coqui XTTS & Kaldi (7 milestones)
+          T_WH1=$(pick_tag_fallback "$WHSP_REPO" '^v202301' '^v2023')
+          clone_sparse "$WHSP_REPO" "$T_WH1" "whisper-2022" whisper
+          clone_sparse "$WHSP_REPO" "" "whisper-latest" whisper
+
+          clone_sparse "$PIPR_REPO" "" "piper-latest" src/cpp
+
+          T_CQ1=$(pick_tag_fallback "$COQU_REPO" '^v0\.10\.' '^v0\.1')
+          clone_sparse "$COQU_REPO" "$T_CQ1" "coqui-tts-0.10" TTS/tts/models TTS/vocoder/models
+          clone_sparse "$COQU_REPO" "" "coqui-tts-latest" TTS/tts/models TTS/vocoder/models
+
+          T_KL1=$(pick_tag_fallback "$KALD_REPO" '^5\.4' '^5\.')
+          clone_sparse "$KALD_REPO" "$T_KL1" "kaldi-2018" src/decoder src/feat
+          clone_sparse "$KALD_REPO" "" "kaldi-latest" src/decoder src/feat
+
+      - name: Generate Multi-Version Clickable HTML
+        run: |
+          python3 build_html.py /tmp/repos /tmp/site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
